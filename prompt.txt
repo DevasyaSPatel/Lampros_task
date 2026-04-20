@@ -1,0 +1,309 @@
+Here's a complete implementation plan you can paste into Antigravity:
+
+---
+
+```
+# Implementation Plan: Course Completion NFT System
+
+## Project Overview
+Build a full-stack dApp where users complete course modules and quizzes, and upon 
+100% completion, can mint a Course Completion NFT on-chain. The NFT stores course 
+name, completion date, and skills learned — serving as a permanent, verifiable 
+credential.
+
+---
+
+## TECH STACK
+
+| Layer | Technology |
+|---|---|
+| Smart Contract | Solidity (ERC-721) |
+| Contract Dev & Testing | Hardhat + Ethers.js |
+| Frontend | React + Vite |
+| Wallet Connection | wagmi + RainbowKit |
+| Blockchain | Arbitrum Sepolia (testnet) |
+| NFT Metadata Storage | IPFS via Pinata |
+| Styling | Tailwind CSS |
+
+---
+
+## PHASE 1 — Smart Contract (Solidity)
+
+### File: contracts/CourseNFT.sol
+
+Write an ERC-721 smart contract with the following:
+
+**State Variables:**
+- `mapping(address => bool) public hasMinted` — prevent double minting
+- `mapping(address => bool) public courseCompleted` — set by backend/admin
+- `uint256 private _tokenIdCounter` — auto-increment token IDs
+- `address public owner` — admin who can mark completions
+- `string public courseName` — set at deploy time
+
+**Functions:**
+
+1. `markCompleted(address student)`
+   - Only callable by `owner`
+   - Sets `courseCompleted[student] = true`
+
+2. `mintCertificate(string memory tokenURI)`
+   - Callable by the student themselves
+   - Requires: `courseCompleted[msg.sender] == true`
+   - Requires: `hasMinted[msg.sender] == false`
+   - Mints ERC-721 token to msg.sender
+   - Sets `hasMinted[msg.sender] = true`
+   - Stores tokenURI (IPFS link to metadata)
+   - Emits `CertificateMinted(address student, uint256 tokenId)`
+
+3. `tokenURI(uint256 tokenId)` — override to return stored URI
+
+4. `isEligibleToMint(address student)` — view function
+   - Returns true if completed AND not yet minted
+
+**Events:**
+- `CertificateMinted(address indexed student, uint256 tokenId, string tokenURI)`
+
+**Security:**
+- Use OpenZeppelin ERC721URIStorage as base contract
+- Use OpenZeppelin Ownable for admin access
+- Add ReentrancyGuard on mintCertificate
+
+---
+
+## PHASE 2 — NFT Metadata (IPFS)
+
+### File: scripts/uploadMetadata.js
+
+Build a script that uploads NFT metadata to IPFS via Pinata before minting.
+
+**Metadata JSON structure:**
+```json
+{
+  "name": "Course Completion Certificate — Introduction to Web3",
+  "description": "This NFT certifies that the holder has successfully completed the course.",
+  "image": "ipfs://<CID_of_certificate_image>",
+  "attributes": [
+    { "trait_type": "Course Name", "value": "Introduction to Web3" },
+    { "trait_type": "Completion Date", "value": "2025-04-20" },
+    { "trait_type": "Skills Learned", "value": "Blockchain, Solidity, Smart Contracts" },
+    { "trait_type": "Issuer", "value": "Arbitrum Builder Pods" },
+    { "trait_type": "Grade", "value": "Pass" }
+  ]
+}
+```
+
+**Script steps:**
+1. Accept student wallet address + completion date as input
+2. Upload a certificate image (PNG) to Pinata → get image CID
+3. Build the metadata JSON with the above structure
+4. Upload metadata JSON to Pinata → get metadata CID
+5. Return the full tokenURI: `ipfs://<metadata_CID>`
+
+---
+
+## PHASE 3 — Hardhat Config & Deployment
+
+### File: hardhat.config.js
+- Configure Arbitrum Sepolia network:
+  - RPC: `https://sepolia-rollup.arbitrum.io/rpc`
+  - Chain ID: `421614`
+  - Use `.env` for private key and Pinata API keys
+
+### File: scripts/deploy.js
+- Deploy `CourseNFT.sol` with constructor args:
+  - `courseName`: "Introduction to Web3"
+- Log deployed contract address
+- Save address to `src/constants/contractAddress.json`
+
+### File: test/CourseNFT.test.js
+Write tests for:
+- Owner can mark a student as completed
+- Non-owner cannot call markCompleted
+- Student can mint after being marked completed
+- Student cannot mint twice (hasMinted guard)
+- Student cannot mint without completion (courseCompleted guard)
+- tokenURI returns correct IPFS URI after mint
+
+---
+
+## PHASE 4 — Frontend (React + Vite)
+
+### Folder structure:
+```
+/src
+  /components
+    Navbar.jsx
+    CourseProgress.jsx
+    ModuleCard.jsx
+    QuizModal.jsx
+    MintButton.jsx
+    NFTSuccessCard.jsx
+  /pages
+    Home.jsx         ← Course overview + progress tracker
+    Learn.jsx        ← Module list + quiz flow
+    Certificate.jsx  ← Mint NFT page
+  /hooks
+    useProgress.js   ← track completed modules in localStorage
+    useMintNFT.js    ← wagmi hook to call mintCertificate()
+    useEligibility.js ← call isEligibleToMint() view function
+  /constants
+    contractAddress.json
+    contractABI.json
+    courseData.js    ← module titles, content, quiz questions
+  App.jsx
+  main.jsx
+```
+
+---
+
+### courseData.js — Course Content Structure
+
+```js
+export const modules = [
+  {
+    id: 1,
+    title: "What is Blockchain?",
+    content: "...",
+    quiz: {
+      question: "What makes blockchain immutable?",
+      options: ["Central server", "Cryptographic hashing", "Passwords", "Firewalls"],
+      answer: 1
+    }
+  },
+  {
+    id: 2,
+    title: "Ethereum & Smart Contracts",
+    content: "...",
+    quiz: { ... }
+  },
+  {
+    id: 3,
+    title: "What is Arbitrum?",
+    content: "...",
+    quiz: { ... }
+  },
+  {
+    id: 4,
+    title: "Wallets & Keys",
+    content: "...",
+    quiz: { ... }
+  },
+  {
+    id: 5,
+    title: "NFTs & On-Chain Data",
+    content: "...",
+    quiz: { ... }
+  }
+];
+```
+
+---
+
+### Page: Home.jsx
+- Hero section: course title, description, total modules count
+- Progress bar showing X of 5 modules completed (read from localStorage)
+- "Continue Learning" button → /learn
+- If all modules done: show "Claim Your Certificate →" button → /certificate
+
+### Page: Learn.jsx
+- List of all 5 modules as cards
+- Each card shows: title, status (Locked / In Progress / Completed ✅)
+- Clicking an unlocked module opens the module content
+- After reading, a "Take Quiz" button appears
+- QuizModal: shows question + 4 options
+  - Correct → mark module complete, unlock next module, save to localStorage
+  - Wrong → show "Try Again" — do NOT unlock
+- Modules unlock sequentially (can't skip)
+
+### Page: Certificate.jsx
+- Connect wallet prompt if not connected (via RainbowKit)
+- If wallet connected but not all modules done: show progress + redirect to /learn
+- If all modules done:
+  - Call `isEligibleToMint(address)` on-chain
+  - If already minted: show the NFT card with tokenId + OpenSea link
+  - If eligible: show Mint Certificate button
+    - On click: upload metadata to Pinata → get tokenURI → call `mintCertificate(tokenURI)`
+    - Show transaction pending spinner
+    - On success: show NFTSuccessCard with confetti animation
+
+### Component: NFTSuccessCard.jsx
+- Displays: "🎉 Certificate Minted!"
+- Certificate image (from IPFS)
+- Course name, completion date, skills
+- Token ID + transaction hash (Arbiscan link)
+- "Share on Twitter" button with pre-filled tweet
+
+---
+
+## PHASE 5 — Wallet Integration
+
+### main.jsx
+- Wrap app with RainbowKit + wagmi providers
+- Configure for Arbitrum Sepolia only
+
+### useMintNFT.js hook
+```js
+// Use wagmi's useWriteContract to call mintCertificate(tokenURI)
+// Use useWaitForTransactionReceipt to track confirmation
+// Return: { mint, isPending, isSuccess, txHash, error }
+```
+
+### useEligibility.js hook
+```js
+// Use wagmi's useReadContract to call isEligibleToMint(address)
+// Also check hasMinted(address)
+// Return: { isEligible, hasMinted, isLoading }
+```
+
+---
+
+## PHASE 6 — Environment Variables (.env)
+
+```
+PRIVATE_KEY=your_deployer_wallet_private_key
+ARBITRUM_SEPOLIA_RPC=https://sepolia-rollup.arbitrum.io/rpc
+PINATA_API_KEY=your_pinata_key
+PINATA_SECRET_KEY=your_pinata_secret
+VITE_CONTRACT_ADDRESS=deployed_contract_address
+VITE_WALLETCONNECT_PROJECT_ID=your_walletconnect_id
+```
+
+---
+
+## PHASE 7 — README.md
+
+Include:
+- Project description and why NFT certificates > PDF certificates
+- Architecture diagram description (Contract → IPFS → Frontend)
+- Local setup steps:
+  1. `npm install`
+  2. Fill `.env`
+  3. `npx hardhat test`
+  4. `npx hardhat run scripts/deploy.js --network arbitrumSepolia`
+  5. `npm run dev`
+- Contract address on Arbitrum Sepolia (post-deploy)
+- Known issues / future improvements
+
+---
+
+## BUILD ORDER FOR ANTIGRAVITY
+
+Build in this exact sequence:
+
+1. `contracts/CourseNFT.sol` — smart contract first
+2. `hardhat.config.js` + `.env.example`
+3. `test/CourseNFT.test.js` — verify contract logic
+4. `scripts/deploy.js` + `scripts/uploadMetadata.js`
+5. `src/constants/courseData.js` — all 5 modules + quizzes
+6. `src/hooks/useProgress.js` — localStorage progress logic
+7. `src/pages/Learn.jsx` + `QuizModal.jsx` + `ModuleCard.jsx`
+8. `src/hooks/useMintNFT.js` + `useEligibility.js`
+9. `src/pages/Certificate.jsx` + `MintButton.jsx` + `NFTSuccessCard.jsx`
+10. `src/pages/Home.jsx` + `Navbar.jsx`
+11. `App.jsx` + `main.jsx` — routing + wallet providers
+12. `README.md`
+
+Now build the entire project in this order.
+```
+
+---
